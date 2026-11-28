@@ -60,7 +60,9 @@ jobs:
       - run: composer audit --locked --working-dir=app
       - run: sh scripts/build-release.sh ci
       - run: cd app && vendor/bin/phpunit
-      - uses: actions/upload-artifact@v4
+      # actions/upload-artifact@v4 refuses to run outside github.com (GHES check);
+      # Forgejo's fork speaks the Forgejo artifact API.
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         if: matrix.php == '8.5'
         with:
           name: vereinskiste-release
