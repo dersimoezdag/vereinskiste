@@ -1,14 +1,19 @@
 name: Signed release
 # Forgejo is the release origin since 0.1.44. 0.1.43 was the last release
 # published on GitHub; the update source in the app already points here.
+#
+# The Forgejo repo is a pull mirror of GitHub, which prunes refs that do not
+# exist upstream. The release tag is therefore created and pushed on GitHub;
+# the mirror sync brings it here and triggers this workflow. The release is
+# attached to that existing tag, never to a tag created on Forgejo.
 on:
   push:
-    branches: [main]
-    paths: ['app/VERSION']
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  # Retry for an already mirrored tag, e.g. after a failed run.
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (for example 0.1.44)'
+        description: 'Existing release tag (for example 0.1.47)'
         required: true
 permissions:
   contents: read
@@ -17,7 +22,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: forgejo.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -36,11 +40,13 @@ jobs:
       VK_TEST_DSN: pgsql:host=127.0.0.1;dbname=vereinskiste_release_test
       VK_TEST_USER: vk
       VK_TEST_PASS: vk
-      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_VERSION: ${{ inputs.version || forgejo.ref_name }}
       FORGEJO_API: https://forgejo.lexframe.de/api/v1
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ inputs.version || forgejo.ref_name }}
+          fetch-depth: 0
           token: ${{ forgejo.token }}
           persist-credentials: false
       # shivammathur/setup-php is not mirrored on the Forgejo instance, so PHP
@@ -67,8 +73,17 @@ jobs:
       - run: npm test --prefix tests
       - name: Resolve and validate version
         run: |
-          version="${RELEASE_VERSION:-$(cat app/VERSION)}"
-          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then exit 1; fi
+          version="$RELEASE_VERSION"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag '$version' ist keine Versionsnummer"; exit 1
+          fi
+          file_version="$(tr -d '[:space:]' < app/VERSION)"
+          if [ "$version" != "$file_version" ]; then
+            echo "::error::Tag $version passt nicht zu app/VERSION ($file_version)"; exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Tag $version zeigt auf einen Commit, der nicht auf main liegt"; exit 1
+          fi
           echo "RELEASE_VERSION=$version" >> "$FORGEJO_ENV"
           echo "VK_UPDATE_PACKAGE=$FORGEJO_WORKSPACE/dist/vereinskiste-$version.zip" >> "$FORGEJO_ENV"
       - run: composer validate --strict --working-dir=app
@@ -94,9 +109,9 @@ jobs:
           resp=$(curl -sf -X POST \
             -H "Authorization: token $FORGEJO_TOKEN" \
             -H "Content-Type: application/json" \
-            --data-binary @<(jq -n --arg tag "$RELEASE_VERSION" --arg sha "$FORGEJO_SHA" \
+            --data-binary @<(jq -n --arg tag "$RELEASE_VERSION" \
               --arg name "Vereinskiste $RELEASE_VERSION" --arg body "$body" \
-              '{tag_name:$tag, target_commitish:$sha, name:$name, body:$body, draft:false, prerelease:false}') \
+              '{tag_name:$tag, name:$name, body:$body, draft:false, prerelease:false}') \
             "$FORGEJO_API/repos/LexFrame/vereinskiste/releases")
           id=$(printf '%s' "$resp" | jq -r '.id')
           for asset in "dist/vereinskiste-$RELEASE_VERSION.zip" \

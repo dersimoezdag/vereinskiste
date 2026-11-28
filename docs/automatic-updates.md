@@ -65,7 +65,13 @@ aufbewahren. Der öffentliche Prüfschlüssel in `app/update-trust.json` wird an
 Installationen ausgeliefert. Eine Signatur bestätigt Herkunft und Unverändertheit;
 die Qualität einer neuen Version muss weiterhin durch Reviews und Tests geprüft werden.
 
-Der Forgejo-Actions-Workflow **Signed release** (`.forgejo/workflows/release.yml`) wird auf `main` bei Änderung von `app/VERSION` ausgeführt; alternativ manuell mit einer Versionsnummer. Er baut und testet zuerst, gibt den privaten Schlüssel nur
+Der Forgejo-Actions-Workflow **Signed release** (`.forgejo/workflows/release.yml`) startet, wenn ein Versions-Tag (z. B. `0.1.47`) auf Forgejo ankommt.
+Weil das Forgejo-Repo ein Pull-Spiegel von GitHub ist, wird der Tag auf GitHub
+gesetzt (`git tag 0.1.47 <commit auf main> && git push origin 0.1.47`) und per
+Spiegel-Sync übernommen; ein nur auf Forgejo angelegter Tag würde beim nächsten
+Sync entfernt. Der Tag muss auf einen Commit auf `main` zeigen und `app/VERSION`
+entsprechen, sonst bricht der Workflow ab. Ein fehlgeschlagener Lauf lässt sich
+manuell mit der Tag-Versionsnummer wiederholen. Er baut und testet zuerst, gibt den privaten Schlüssel nur
 dem Signierschritt und veröffentlicht ZIP, SHA-256, Manifest und Signatur.
 Bestehende Releases werden dabei nicht überschrieben.
 
